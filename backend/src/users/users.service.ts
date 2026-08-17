@@ -1,8 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { UserResponseDto } from './dto/user-response.dto';
+import { toUserResponseDto } from './user.mapper';
 
-// Foundation only: user lookup/profile logic is implemented in a later stage.
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async findById(id: string): Promise<UserResponseDto> {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return toUserResponseDto(user);
+  }
 }

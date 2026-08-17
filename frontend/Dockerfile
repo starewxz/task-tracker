@@ -15,5 +15,5 @@ RUN npm install -g serve
 
 COPY --from=builder /app/dist ./dist
 
-EXPOSE 5173
+EXPOSE 5174
 CMD ["serve", "-s", "dist", "-l", "5173"]
