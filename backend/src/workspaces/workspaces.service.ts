@@ -1,14 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { Workspace } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
+// Foundation only: workspace CRUD is implemented in a later stage.
 @Injectable()
 export class WorkspacesService {
   constructor(private readonly prisma: PrismaService) {}
-
-  findAllForUser(userId: string): Promise<Workspace[]> {
-    return this.prisma.workspace.findMany({
-      where: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] },
-    });
-  }
 }

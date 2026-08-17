@@ -117,6 +117,10 @@ model Task {
   @@index([assigneeId])
   @@index([status])
   @@index([priority])
+  // Composite index for the Kanban board's primary query: fetch a project's
+  // tasks filtered/grouped by column (status). Covers that combined filter
+  // more efficiently than intersecting the two single-column indexes above.
+  @@index([projectId, status])
   @@map("tasks")
 }
 

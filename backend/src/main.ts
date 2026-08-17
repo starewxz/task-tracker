@@ -12,7 +12,7 @@ async function bootstrap(): Promise<void> {
 
   app.use(helmet());
   app.enableCors({
-    origin: configService.get<string>('cors.origin'),
+    origin: configService.get<string>('frontendUrl'),
     credentials: true,
   });
 

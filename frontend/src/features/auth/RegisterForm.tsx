@@ -1,32 +1,22 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
-import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { TextField } from '../../components/ui/TextField'
-import { register as registerUser } from './authApi'
-import { useAuth } from '../../hooks/useAuth'
 import { registerSchema, type RegisterInput } from './schemas'
 
+// Foundation only: submitting just navigates to the dashboard placeholder.
+// Real registration is implemented in a later stage.
 export function RegisterForm() {
   const navigate = useNavigate()
-  const { setSession } = useAuth()
   const {
     register,
     handleSubmit,
     formState: { errors },
   } = useForm<RegisterInput>({ resolver: zodResolver(registerSchema) })
 
-  const mutation = useMutation({
-    mutationFn: registerUser,
-    onSuccess: (tokens) => {
-      setSession(tokens)
-      navigate('/dashboard')
-    },
-  })
-
   return (
-    <form onSubmit={handleSubmit((values) => mutation.mutate(values))} noValidate>
+    <form onSubmit={handleSubmit(() => navigate('/dashboard'))} noValidate>
       <TextField label="Name" autoComplete="name" error={errors.name?.message} {...register('name')} />
       <TextField
         label="Email"
@@ -42,12 +32,7 @@ export function RegisterForm() {
         error={errors.password?.message}
         {...register('password')}
       />
-      {mutation.isError && (
-        <p style={{ color: 'var(--color-danger)' }}>Could not create your account.</p>
-      )}
-      <Button type="submit" disabled={mutation.isPending}>
-        {mutation.isPending ? 'Creating account…' : 'Create account'}
-      </Button>
+      <Button type="submit">Create account</Button>
     </form>
   )
 }

@@ -1,12 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { Task } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
+// Foundation only: task CRUD is implemented in a later stage.
 @Injectable()
 export class TasksService {
   constructor(private readonly prisma: PrismaService) {}
-
-  findAllForProject(projectId: string): Promise<Task[]> {
-    return this.prisma.task.findMany({ where: { projectId } });
-  }
 }

@@ -1,12 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { Project } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
+// Foundation only: project CRUD is implemented in a later stage.
 @Injectable()
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
-
-  findAllForWorkspace(workspaceId: string): Promise<Project[]> {
-    return this.prisma.project.findMany({ where: { workspaceId } });
-  }
 }
