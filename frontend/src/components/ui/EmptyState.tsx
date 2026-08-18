@@ -1,26 +1,22 @@
 import type { ReactNode } from 'react'
 
 interface EmptyStateProps {
+  icon?: string
   title: string
   description?: string
   action?: ReactNode
 }
 
-export function EmptyState({ title, description, action }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        textAlign: 'center',
-        gap: 8,
-        padding: '48px 24px',
-        color: 'var(--color-text-muted)',
-      }}
-    >
-      <p style={{ margin: 0, fontWeight: 600, color: 'var(--color-text)' }}>{title}</p>
-      {description && <p style={{ margin: 0 }}>{description}</p>}
+    <div className="empty-state">
+      {icon && (
+        <span className="empty-state__icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
+      <p className="empty-state__title">{title}</p>
+      {description && <p className="empty-state__description">{description}</p>}
       {action}
     </div>
   )

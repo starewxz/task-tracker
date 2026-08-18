@@ -8,7 +8,6 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/core'
 import { useMemo } from 'react'
-import { EmptyState } from '../../components/ui/EmptyState'
 import type { Task, TaskStatus } from '../../types/task'
 import type { WorkspaceMember } from '../../types/workspace'
 import { TaskCard } from './TaskCard'
@@ -20,21 +19,23 @@ interface KanbanBoardProps {
   onTaskOpen: (task: Task) => void
 }
 
-const COLUMNS: { status: TaskStatus; title: string }[] = [
-  { status: 'TODO', title: 'To do' },
-  { status: 'IN_PROGRESS', title: 'In progress' },
-  { status: 'DONE', title: 'Done' },
+const COLUMNS: { status: TaskStatus; title: string; dotClass: string }[] = [
+  { status: 'TODO', title: 'To do', dotClass: 'kanban-column__dot--todo' },
+  { status: 'IN_PROGRESS', title: 'In progress', dotClass: 'kanban-column__dot--progress' },
+  { status: 'DONE', title: 'Done', dotClass: 'kanban-column__dot--done' },
 ]
 
 function KanbanColumn({
   status,
   title,
+  dotClass,
   tasks,
   membersByUserId,
   onTaskOpen,
 }: {
   status: TaskStatus
   title: string
+  dotClass: string
   tasks: Task[]
   membersByUserId: Map<string, WorkspaceMember>
   onTaskOpen: (task: Task) => void
@@ -44,10 +45,11 @@ function KanbanColumn({
   return (
     <div ref={setNodeRef} className={`kanban-column${isOver ? ' kanban-column--over' : ''}`}>
       <div className="kanban-column__header">
-        <span>{title}</span>
+        <span className={`kanban-column__dot ${dotClass}`} aria-hidden="true" />
+        <span className="kanban-column__title">{title}</span>
         <span className="kanban-column__count">{tasks.length}</span>
       </div>
-      {tasks.length === 0 && <EmptyState title="No tasks" />}
+      {tasks.length === 0 && <div className="kanban-column__empty">No tasks here</div>}
       {tasks.map((task) => (
         <TaskCard
           key={task.id}
@@ -82,17 +84,20 @@ export function KanbanBoard({ tasks, members, onTaskMove, onTaskOpen }: KanbanBo
 
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-      <div className="kanban-board">
-        {COLUMNS.map((column) => (
-          <KanbanColumn
-            key={column.status}
-            status={column.status}
-            title={column.title}
-            tasks={tasks.filter((task) => task.status === column.status)}
-            membersByUserId={membersByUserId}
-            onTaskOpen={onTaskOpen}
-          />
-        ))}
+      <div className="kanban-scroll">
+        <div className="kanban-board">
+          {COLUMNS.map((column) => (
+            <KanbanColumn
+              key={column.status}
+              status={column.status}
+              title={column.title}
+              dotClass={column.dotClass}
+              tasks={tasks.filter((task) => task.status === column.status)}
+              membersByUserId={membersByUserId}
+              onTaskOpen={onTaskOpen}
+            />
+          ))}
+        </div>
       </div>
     </DndContext>
   )

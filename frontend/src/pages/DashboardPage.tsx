@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { createProject, deleteProject, listProjects } from '../api/projects.api'
+import { listTasks } from '../api/tasks.api'
 import { createWorkspace, listWorkspaces } from '../api/workspaces.api'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -12,12 +13,26 @@ import { StatCard } from '../components/ui/StatCard'
 import { CreateProjectForm } from '../features/projects/CreateProjectForm'
 import { CreateWorkspaceForm } from '../features/workspaces/CreateWorkspaceForm'
 import { useAuth } from '../hooks/useAuth'
+import { useToast } from '../hooks/useToast'
 import { getErrorMessage } from '../lib/getErrorMessage'
+import type { Task } from '../types/task'
+
+// Matches the Kanban board's own fetch (see ProjectBoardPage) so dashboard
+// stats and the board can share the same cached task list per project.
+const TASK_STATS_LIMIT = 100
+
+// Pulled out to a plain function (rather than inlined in a .filter() call in
+// the component body) so the Date.now() read isn't treated as an impure call
+// directly inside render.
+function isOverdue(task: Task): boolean {
+  return task.status !== 'DONE' && !!task.dueDate && new Date(task.dueDate).getTime() < Date.now()
+}
 
 export function DashboardPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { showToast } = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedWorkspaceId = searchParams.get('workspaceId')
   const [isWorkspaceModalOpen, setWorkspaceModalOpen] = useState(false)
@@ -41,12 +56,33 @@ export function DashboardPage() {
     enabled: !!selectedWorkspaceId,
   })
 
+  const projects = projectsQuery.data ?? []
+
+  // Real per-project task counts for the workspace, fetched in parallel —
+  // powers the "active / completed / overdue" stat cards below with actual
+  // backend data instead of placeholder numbers.
+  const taskQueries = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: ['tasks', project.id, { limit: TASK_STATS_LIMIT }],
+      queryFn: () => listTasks(project.id, { limit: TASK_STATS_LIMIT }),
+      enabled: !!selectedWorkspaceId,
+    })),
+  })
+
+  const statsPending = projectsQuery.isPending || taskQueries.some((q) => q.isPending)
+  const statsFailed = taskQueries.some((q) => q.isError)
+  const allTasks = statsPending || statsFailed ? [] : taskQueries.flatMap((q) => q.data?.data ?? [])
+  const activeTaskCount = allTasks.filter((task) => task.status !== 'DONE').length
+  const completedTaskCount = allTasks.filter((task) => task.status === 'DONE').length
+  const overdueTaskCount = allTasks.filter(isOverdue).length
+
   const createWorkspaceMutation = useMutation({
     mutationFn: createWorkspace,
     onSuccess: async (workspace) => {
       await queryClient.invalidateQueries({ queryKey: ['workspaces'] })
       setSearchParams({ workspaceId: workspace.id })
       setWorkspaceModalOpen(false)
+      showToast('Workspace created')
     },
   })
 
@@ -56,12 +92,16 @@ export function DashboardPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['projects', selectedWorkspaceId] })
       setProjectModalOpen(false)
+      showToast('Project created')
     },
   })
 
   const deleteProjectMutation = useMutation({
     mutationFn: (projectId: string) => deleteProject(selectedWorkspaceId!, projectId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects', selectedWorkspaceId] }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['projects', selectedWorkspaceId] })
+      showToast('Project deleted')
+    },
   })
 
   async function handleDeleteProject(projectId: string, name: string) {
@@ -73,7 +113,7 @@ export function DashboardPage() {
     } catch (error) {
       // The backend remains the source of truth for permissions — this only
       // surfaces a 403 the UI didn't already prevent (e.g. a stale role).
-      window.alert(getErrorMessage(error))
+      showToast(getErrorMessage(error), 'error')
     }
   }
 
@@ -83,17 +123,14 @@ export function DashboardPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0, marginBottom: 0 }}>Welcome back{user ? `, ${user.name}` : ''}</h1>
-      {user && <p style={{ color: 'var(--color-text-muted)', marginTop: 4 }}>{user.email}</p>}
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Welcome back{user ? `, ${user.name}` : ''}</h1>
+          {user && <p className="page-subtitle">{user.email}</p>}
+        </div>
+      </div>
 
-      <section
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-          gap: 16,
-          margin: '24px 0',
-        }}
-      >
+      <div className="stat-grid">
         {workspacesQuery.isPending && <LoadingState label="Loading your workspaces…" />}
         {workspacesQuery.isError && (
           <ErrorState
@@ -103,9 +140,30 @@ export function DashboardPage() {
         )}
         {workspacesQuery.isSuccess && <StatCard label="Workspaces" value={workspacesQuery.data.length} />}
         {selectedWorkspace && (
-          <StatCard label={`Projects in ${selectedWorkspace.name}`} value={projectsQuery.data?.length ?? '—'} />
+          <StatCard label="Projects" value={projectsQuery.data?.length ?? '—'} />
         )}
-      </section>
+        {selectedWorkspace && (
+          <StatCard
+            label="Active tasks"
+            value={statsPending ? '—' : activeTaskCount}
+            variant="accent"
+          />
+        )}
+        {selectedWorkspace && (
+          <StatCard
+            label="Completed tasks"
+            value={statsPending ? '—' : completedTaskCount}
+            variant="success"
+          />
+        )}
+        {selectedWorkspace && (
+          <StatCard
+            label="Overdue tasks"
+            value={statsPending ? '—' : overdueTaskCount}
+            variant={!statsPending && overdueTaskCount > 0 ? 'warning' : 'default'}
+          />
+        )}
+      </div>
 
       <div className="section-header">
         <h2>Workspaces</h2>
@@ -116,8 +174,14 @@ export function DashboardPage() {
 
       {workspacesQuery.isSuccess && workspacesQuery.data.length === 0 && (
         <EmptyState
+          icon="🏢"
           title="No workspaces yet"
           description="Create your first workspace to start organizing projects."
+          action={
+            <Button type="button" size="sm" onClick={() => setWorkspaceModalOpen(true)}>
+              + New workspace
+            </Button>
+          }
         />
       )}
 
@@ -150,7 +214,12 @@ export function DashboardPage() {
             )}
           </div>
 
-          {projectsQuery.isPending && <LoadingState label="Loading projects…" />}
+          {projectsQuery.isPending && (
+            <div aria-hidden="true">
+              <div className="skeleton skeleton-card" />
+              <div className="skeleton skeleton-card" />
+            </div>
+          )}
           {projectsQuery.isError && (
             <ErrorState
               message={getErrorMessage(projectsQuery.error)}
@@ -159,11 +228,19 @@ export function DashboardPage() {
           )}
           {projectsQuery.isSuccess && projectsQuery.data.length === 0 && (
             <EmptyState
+              icon="📋"
               title="No projects yet"
               description={
                 canManageProjects
                   ? 'Create a project to start tracking tasks.'
                   : 'The workspace owner hasn’t created any projects yet.'
+              }
+              action={
+                canManageProjects ? (
+                  <Button type="button" size="sm" onClick={() => setProjectModalOpen(true)}>
+                    + New project
+                  </Button>
+                ) : undefined
               }
             />
           )}

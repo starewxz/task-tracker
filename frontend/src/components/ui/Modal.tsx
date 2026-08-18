@@ -5,9 +5,12 @@ interface ModalProps {
   onClose: () => void
   title: string
   children: ReactNode
+  size?: 'md' | 'lg'
+  /** Hide the built-in header (e.g. when the body renders its own richer header). */
+  hideHeader?: boolean
 }
 
-export function Modal({ isOpen, onClose, title, children }: ModalProps) {
+export function Modal({ isOpen, onClose, title, children, size = 'md', hideHeader = false }: ModalProps) {
   useEffect(() => {
     if (!isOpen) return
     function handleKeyDown(event: KeyboardEvent) {
@@ -26,19 +29,21 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
-        className="modal-panel"
+        className={`modal-panel${size === 'lg' ? ' modal-panel--lg' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal-header">
-          <h2>{title}</h2>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-        <div className="modal-body">{children}</div>
+        {!hideHeader && (
+          <div className="modal-header">
+            <h2>{title}</h2>
+            <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          </div>
+        )}
+        {hideHeader ? children : <div className="modal-body">{children}</div>}
       </div>
     </div>
   )

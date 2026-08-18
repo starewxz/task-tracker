@@ -37,7 +37,7 @@ export function CreateWorkspaceForm({ onSubmit }: CreateWorkspaceFormProps) {
     <form onSubmit={handleSubmit(handleFormSubmit)} noValidate>
       {serverError && <p className="form-error-banner" role="alert">{serverError}</p>}
       <TextField label="Workspace name" error={errors.name?.message} autoFocus {...register('name')} />
-      <Button type="submit" disabled={isSubmitting} style={{ width: '100%' }}>
+      <Button type="submit" isLoading={isSubmitting} block>
         {isSubmitting ? 'Creating…' : 'Create workspace'}
       </Button>
     </form>

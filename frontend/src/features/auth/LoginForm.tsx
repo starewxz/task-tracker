@@ -45,11 +45,11 @@ export function LoginForm() {
         {...register('password')}
       />
       {serverError && (
-        <p role="alert" style={{ color: 'var(--color-danger)' }}>
+        <p className="form-error-banner" role="alert">
           {serverError}
         </p>
       )}
-      <Button type="submit" disabled={isSubmitting} style={{ width: '100%', marginTop: 8 }}>
+      <Button type="submit" isLoading={isSubmitting} block style={{ marginTop: 8 }}>
         {isSubmitting ? 'Logging in…' : 'Log in'}
       </Button>
     </form>

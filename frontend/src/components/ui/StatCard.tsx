@@ -2,21 +2,17 @@ interface StatCardProps {
   label: string
   value: string | number
   note?: string
+  variant?: 'default' | 'accent' | 'warning' | 'success'
 }
 
-export function StatCard({ label, value, note }: StatCardProps) {
+export function StatCard({ label, value, note, variant = 'default' }: StatCardProps) {
+  const classes = ['stat-card', variant !== 'default' && `stat-card--${variant}`].filter(Boolean).join(' ')
+
   return (
-    <div
-      style={{
-        padding: 16,
-        borderRadius: 8,
-        border: '1px solid var(--color-border)',
-        background: 'var(--color-surface)',
-      }}
-    >
-      <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-muted)' }}>{label}</p>
-      <p style={{ margin: '4px 0 0', fontSize: 28, fontWeight: 700 }}>{value}</p>
-      {note && <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>{note}</p>}
+    <div className={classes}>
+      <p className="stat-card__label">{label}</p>
+      <p className="stat-card__value">{value}</p>
+      {note && <p className="stat-card__note">{note}</p>}
     </div>
   )
 }

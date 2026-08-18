@@ -3,13 +3,14 @@ import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getProject } from '../api/projects.api'
 import { listTasks, updateTask } from '../api/tasks.api'
-import { listWorkspaceMembers } from '../api/workspaces.api'
+import { getWorkspace, listWorkspaceMembers } from '../api/workspaces.api'
 import { Button } from '../components/ui/Button'
+import { EmptyState } from '../components/ui/EmptyState'
 import { ErrorState } from '../components/ui/ErrorState'
 import { LoadingState } from '../components/ui/LoadingState'
 import { KanbanBoard } from '../features/tasks/KanbanBoard'
 import { TaskModal } from '../features/tasks/TaskModal'
-import { useProjectRealtime } from '../features/tasks/useProjectRealtime'
+import { useProjectRealtime, type RealtimeStatus } from '../features/tasks/useProjectRealtime'
 import { getErrorMessage } from '../lib/getErrorMessage'
 import type { PaginatedResponse } from '../types/pagination'
 import type { Task, TaskPriority, TaskStatus } from '../types/task'
@@ -19,12 +20,26 @@ import type { Task, TaskPriority, TaskStatus } from '../types/task'
 // page-number UI that wouldn't make sense for a board layout.
 const TASK_FETCH_LIMIT = 100
 
+const CONNECTION_META: Record<RealtimeStatus, { label: string; className: string }> = {
+  connecting: { label: 'Connecting…', className: '' },
+  live: { label: 'Live', className: 'connection-indicator--live' },
+  reconnecting: { label: 'Reconnecting…', className: 'connection-indicator--reconnecting' },
+  offline: { label: 'Offline', className: 'connection-indicator--offline' },
+  error: { label: 'Connection error', className: 'connection-indicator--offline' },
+}
+
 export function ProjectBoardPage() {
   const { workspaceId, projectId } = useParams<{ workspaceId: string; projectId: string }>()
   const queryClient = useQueryClient()
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | ''>('')
   const [assigneeFilter, setAssigneeFilter] = useState('')
   const [activeTask, setActiveTask] = useState<Task | 'new' | null>(null)
+
+  const workspaceQuery = useQuery({
+    queryKey: ['workspace', workspaceId],
+    queryFn: () => getWorkspace(workspaceId!),
+    enabled: !!workspaceId,
+  })
 
   const projectQuery = useQuery({
     queryKey: ['project', workspaceId, projectId],
@@ -38,6 +53,7 @@ export function ProjectBoardPage() {
     enabled: !!workspaceId,
   })
 
+  const hasFilters = priorityFilter !== '' || assigneeFilter !== ''
   const filters = {
     limit: TASK_FETCH_LIMIT,
     ...(priorityFilter ? { priority: priorityFilter } : {}),
@@ -54,7 +70,8 @@ export function ProjectBoardPage() {
     void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] })
   }, [projectId, queryClient])
 
-  useProjectRealtime(projectId, handleRealtimeUpdate)
+  const connectionStatus = useProjectRealtime(projectId, handleRealtimeUpdate)
+  const connectionMeta = CONNECTION_META[connectionStatus]
 
   const moveTaskMutation = useMutation({
     mutationFn: ({ taskId, status }: { taskId: string; status: TaskStatus }) =>
@@ -100,28 +117,31 @@ export function ProjectBoardPage() {
   const tasks = tasksQuery.data?.data ?? []
   const meta = tasksQuery.data?.meta
 
+  function clearFilters() {
+    setPriorityFilter('')
+    setAssigneeFilter('')
+  }
+
   return (
     <div>
-      <Link
-        to={`/dashboard?workspaceId=${workspaceId}`}
-        className="link-button"
-        style={{ display: 'inline-block', marginBottom: 12 }}
-      >
+      <Link to={`/dashboard?workspaceId=${workspaceId}`} className="link-button" style={{ display: 'inline-block', marginBottom: 12 }}>
         ← Back to dashboard
       </Link>
 
       <div className="board-header">
         <div>
-          <h1 style={{ margin: 0 }}>{projectQuery.data.name}</h1>
-          {projectQuery.data.description && (
-            <p style={{ margin: '4px 0 0', color: 'var(--color-text-muted)' }}>
-              {projectQuery.data.description}
-            </p>
-          )}
+          <h1 className="page-title">{projectQuery.data.name}</h1>
+          {projectQuery.data.description && <p className="page-subtitle">{projectQuery.data.description}</p>}
         </div>
-        <Button type="button" onClick={() => setActiveTask('new')}>
-          + New task
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span className={`connection-indicator ${connectionMeta.className}`}>
+            <span className="connection-indicator__dot" aria-hidden="true" />
+            {connectionMeta.label}
+          </span>
+          <Button type="button" onClick={() => setActiveTask('new')}>
+            + New task
+          </Button>
+        </div>
       </div>
 
       <div className="board-filters">
@@ -155,11 +175,41 @@ export function ProjectBoardPage() {
         </div>
       </div>
 
-      {tasksQuery.isPending && <LoadingState label="Loading tasks…" />}
+      {tasksQuery.isPending && (
+        <div aria-hidden="true">
+          <div className="skeleton skeleton-card" />
+          <div className="skeleton skeleton-card" />
+          <div className="skeleton skeleton-card" />
+        </div>
+      )}
       {tasksQuery.isError && (
         <ErrorState message={getErrorMessage(tasksQuery.error)} onRetry={() => tasksQuery.refetch()} />
       )}
-      {tasksQuery.isSuccess && (
+      {tasksQuery.isSuccess && tasks.length === 0 && hasFilters && (
+        <EmptyState
+          icon="🔍"
+          title="No tasks match these filters"
+          description="Try a different priority or assignee, or clear the filters to see everything."
+          action={
+            <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          }
+        />
+      )}
+      {tasksQuery.isSuccess && tasks.length === 0 && !hasFilters && (
+        <EmptyState
+          icon="🗂️"
+          title="No tasks yet"
+          description="Create the first task to start tracking work on this project."
+          action={
+            <Button type="button" size="sm" onClick={() => setActiveTask('new')}>
+              + New task
+            </Button>
+          }
+        />
+      )}
+      {tasksQuery.isSuccess && tasks.length > 0 && (
         <>
           <KanbanBoard
             tasks={tasks}
@@ -180,6 +230,7 @@ export function ProjectBoardPage() {
         onClose={() => setActiveTask(null)}
         projectId={projectId}
         members={members}
+        workspaceRole={workspaceQuery.data?.role}
         task={activeTask && activeTask !== 'new' ? activeTask : undefined}
       />
     </div>

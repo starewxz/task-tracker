@@ -7,22 +7,10 @@ interface ErrorStateProps {
 
 export function ErrorState({ message, onRetry }: ErrorStateProps) {
   return (
-    <div
-      role="alert"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-        gap: 12,
-        padding: 24,
-        border: '1px solid var(--color-danger)',
-        borderRadius: 8,
-        background: 'var(--color-surface)',
-      }}
-    >
-      <p style={{ margin: 0, color: 'var(--color-danger)' }}>{message}</p>
+    <div className="error-state" role="alert">
+      <p className="error-state__message">{message}</p>
       {onRetry && (
-        <Button type="button" onClick={onRetry}>
+        <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
           Try again
         </Button>
       )}

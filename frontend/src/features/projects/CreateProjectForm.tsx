@@ -47,7 +47,7 @@ export function CreateProjectForm({ onSubmit }: CreateProjectFormProps) {
         error={errors.description?.message}
         {...register('description')}
       />
-      <Button type="submit" disabled={isSubmitting} style={{ width: '100%' }}>
+      <Button type="submit" isLoading={isSubmitting} block>
         {isSubmitting ? 'Creating…' : 'Create project'}
       </Button>
     </form>

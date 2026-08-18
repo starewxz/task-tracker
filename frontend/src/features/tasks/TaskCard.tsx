@@ -15,11 +15,34 @@ const priorityClass: Record<TaskPriority, string> = {
   HIGH: 'badge--priority-high',
 }
 
+const priorityBarColor: Record<TaskPriority, string> = {
+  LOW: 'var(--color-priority-low)',
+  MEDIUM: 'var(--color-priority-medium)',
+  HIGH: 'var(--color-priority-high)',
+}
+
+function initials(name: string): string {
+  return name
+    .split(' ')
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+}
+
 function formatDueDate(dueDate: string | null): string | null {
   if (!dueDate) {
     return null
   }
   return new Date(dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function isOverdue(task: Task): boolean {
+  if (!task.dueDate || task.status === 'DONE') {
+    return false
+  }
+  return new Date(task.dueDate).getTime() < Date.now()
 }
 
 export function TaskCard({ task, assignee, onOpen }: TaskCardProps) {
@@ -30,6 +53,7 @@ export function TaskCard({ task, assignee, onOpen }: TaskCardProps) {
     : undefined
 
   const dueDateLabel = formatDueDate(task.dueDate)
+  const overdue = isOverdue(task)
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -43,17 +67,30 @@ export function TaskCard({ task, assignee, onOpen }: TaskCardProps) {
       ref={setNodeRef}
       style={style}
       className={`task-card${isDragging ? ' task-card--dragging' : ''}`}
+      aria-label={`Open task ${task.title}`}
       onClick={onOpen}
       onKeyDown={handleKeyDown}
       {...listeners}
       {...attributes}
     >
+      <span className="task-card__priority-bar" style={{ background: priorityBarColor[task.priority] }} />
       <p className="task-card__title">{task.title}</p>
       {task.description && <p className="task-card__description">{task.description}</p>}
       <div className="task-card__meta">
-        <span className={`badge ${priorityClass[task.priority]}`}>{task.priority}</span>
-        {assignee && <span>{assignee.name}</span>}
-        {dueDateLabel && <span>Due {dueDateLabel}</span>}
+        <div className="task-card__meta-left">
+          <span className={`badge ${priorityClass[task.priority]}`}>{task.priority}</span>
+          {dueDateLabel && (
+            <span className={`task-card__due${overdue ? ' task-card__due--overdue' : ''}`}>
+              {overdue ? 'Overdue ' : 'Due '}
+              {dueDateLabel}
+            </span>
+          )}
+        </div>
+        {assignee && (
+          <span className="avatar avatar--sm" title={assignee.name} aria-label={`Assigned to ${assignee.name}`}>
+            {initials(assignee.name)}
+          </span>
+        )}
       </div>
     </div>
   )
