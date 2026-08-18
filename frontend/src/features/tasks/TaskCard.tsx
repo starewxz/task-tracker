@@ -6,6 +6,8 @@ import type { WorkspaceMember } from '../../types/workspace'
 interface TaskCardProps {
   task: Task
   assignee: WorkspaceMember | undefined
+  /** True while this task has an optimistic status move in flight. */
+  isMoving?: boolean
   onOpen: () => void
 }
 
@@ -45,8 +47,13 @@ function isOverdue(task: Task): boolean {
   return new Date(task.dueDate).getTime() < Date.now()
 }
 
-export function TaskCard({ task, assignee, onOpen }: TaskCardProps) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: task.id })
+export function TaskCard({ task, assignee, isMoving = false, onOpen }: TaskCardProps) {
+  // Disabled while a move for this task is already in flight, so a second
+  // drag can't start and race the first PATCH for the same task.
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: task.id,
+    disabled: isMoving,
+  })
 
   const style = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`, zIndex: 10 }
@@ -66,8 +73,9 @@ export function TaskCard({ task, assignee, onOpen }: TaskCardProps) {
     <div
       ref={setNodeRef}
       style={style}
-      className={`task-card${isDragging ? ' task-card--dragging' : ''}`}
-      aria-label={`Open task ${task.title}`}
+      className={`task-card${isDragging ? ' task-card--dragging' : ''}${isMoving ? ' task-card--moving' : ''}`}
+      aria-label={`Open task ${task.title}${isMoving ? ' (moving…)' : ''}`}
+      aria-busy={isMoving}
       onClick={onOpen}
       onKeyDown={handleKeyDown}
       {...listeners}

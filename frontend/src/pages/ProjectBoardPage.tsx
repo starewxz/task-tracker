@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { getProject } from '../api/projects.api'
-import { listTasks, updateTask } from '../api/tasks.api'
+import { listTasks } from '../api/tasks.api'
 import { getWorkspace, listWorkspaceMembers } from '../api/workspaces.api'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -10,10 +10,10 @@ import { ErrorState } from '../components/ui/ErrorState'
 import { LoadingState } from '../components/ui/LoadingState'
 import { KanbanBoard } from '../features/tasks/KanbanBoard'
 import { TaskModal } from '../features/tasks/TaskModal'
+import { useMoveTaskMutation } from '../features/tasks/useMoveTaskMutation'
 import { useProjectRealtime, type RealtimeStatus } from '../features/tasks/useProjectRealtime'
 import { getErrorMessage } from '../lib/getErrorMessage'
-import type { PaginatedResponse } from '../types/pagination'
-import type { Task, TaskPriority, TaskStatus } from '../types/task'
+import type { Task, TaskPriority } from '../types/task'
 
 // Kanban shows every task at once (grouped into columns), not page-by-page,
 // so we fetch with the backend's maximum page size rather than building
@@ -73,32 +73,7 @@ export function ProjectBoardPage() {
   const connectionStatus = useProjectRealtime(projectId, handleRealtimeUpdate)
   const connectionMeta = CONNECTION_META[connectionStatus]
 
-  const moveTaskMutation = useMutation({
-    mutationFn: ({ taskId, status }: { taskId: string; status: TaskStatus }) =>
-      updateTask(projectId!, taskId, { status }),
-    onMutate: async ({ taskId, status }) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks', projectId] })
-      const previous = queryClient.getQueriesData<PaginatedResponse<Task>>({
-        queryKey: ['tasks', projectId],
-      })
-      queryClient.setQueriesData<PaginatedResponse<Task>>({ queryKey: ['tasks', projectId] }, (old) => {
-        if (!old) {
-          return old
-        }
-        return { ...old, data: old.data.map((task) => (task.id === taskId ? { ...task, status } : task)) }
-      })
-      return { previous }
-    },
-    onError: (_error, _vars, context) => {
-      // Roll back every task-list cache entry we optimistically touched.
-      context?.previous.forEach(([key, data]) => {
-        queryClient.setQueryData(key, data)
-      })
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] })
-    },
-  })
+  const { moveTask, pendingTaskIds } = useMoveTaskMutation(projectId)
 
   if (!workspaceId || !projectId) {
     return <ErrorState message="Missing project reference." />
@@ -214,7 +189,8 @@ export function ProjectBoardPage() {
           <KanbanBoard
             tasks={tasks}
             members={members}
-            onTaskMove={(taskId, status) => moveTaskMutation.mutate({ taskId, status })}
+            pendingTaskIds={pendingTaskIds}
+            onTaskMove={moveTask}
             onTaskOpen={(task) => setActiveTask(task)}
           />
           {meta && meta.total > tasks.length && (

@@ -15,6 +15,8 @@ import { TaskCard } from './TaskCard'
 interface KanbanBoardProps {
   tasks: Task[]
   members: WorkspaceMember[]
+  /** Task ids with an optimistic move currently in flight — dragging is disabled for these. */
+  pendingTaskIds: Set<string>
   onTaskMove: (taskId: string, newStatus: TaskStatus) => void
   onTaskOpen: (task: Task) => void
 }
@@ -31,6 +33,7 @@ function KanbanColumn({
   dotClass,
   tasks,
   membersByUserId,
+  pendingTaskIds,
   onTaskOpen,
 }: {
   status: TaskStatus
@@ -38,6 +41,7 @@ function KanbanColumn({
   dotClass: string
   tasks: Task[]
   membersByUserId: Map<string, WorkspaceMember>
+  pendingTaskIds: Set<string>
   onTaskOpen: (task: Task) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status })
@@ -55,6 +59,7 @@ function KanbanColumn({
           key={task.id}
           task={task}
           assignee={task.assigneeId ? membersByUserId.get(task.assigneeId) : undefined}
+          isMoving={pendingTaskIds.has(task.id)}
           onOpen={() => onTaskOpen(task)}
         />
       ))}
@@ -62,7 +67,7 @@ function KanbanColumn({
   )
 }
 
-export function KanbanBoard({ tasks, members, onTaskMove, onTaskOpen }: KanbanBoardProps) {
+export function KanbanBoard({ tasks, members, pendingTaskIds, onTaskMove, onTaskOpen }: KanbanBoardProps) {
   // A small activation distance lets a plain click on a card still fire
   // onOpen — without it, dnd-kit's pointer sensor treats every mousedown as
   // a potential drag start and a click never lands.
@@ -76,7 +81,7 @@ export function KanbanBoard({ tasks, members, onTaskMove, onTaskOpen }: KanbanBo
     }
     const newStatus = over.id as TaskStatus
     const task = tasks.find((t) => t.id === active.id)
-    if (!task || task.status === newStatus) {
+    if (!task || task.status === newStatus || pendingTaskIds.has(task.id)) {
       return
     }
     onTaskMove(task.id, newStatus)
@@ -94,6 +99,7 @@ export function KanbanBoard({ tasks, members, onTaskMove, onTaskOpen }: KanbanBo
               dotClass={column.dotClass}
               tasks={tasks.filter((task) => task.status === column.status)}
               membersByUserId={membersByUserId}
+              pendingTaskIds={pendingTaskIds}
               onTaskOpen={onTaskOpen}
             />
           ))}

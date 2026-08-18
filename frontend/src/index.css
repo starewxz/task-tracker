@@ -1122,6 +1122,11 @@ textarea.field__control {
   box-shadow: var(--shadow-lg);
 }
 
+.task-card--moving {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .task-card__priority-bar {
   position: relative;
   margin: calc(var(--space-3) * -1) calc(var(--space-3) * -1) 0;
