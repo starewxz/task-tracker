@@ -1,11 +1,21 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Task } from '@prisma/client';
+import { Prisma, Task } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
+import { TaskListResponseDto } from './dto/task-list-response.dto';
+import { TaskQueryDto } from './dto/task-query.dto';
 import { toTaskResponseDto } from './task.mapper';
+
+type TrackedTaskField = 'title' | 'status' | 'priority' | 'assigneeId' | 'dueDate';
+
+interface TaskHistoryChange {
+  field: TrackedTaskField;
+  oldValue: string | null;
+  newValue: string | null;
+}
 
 @Injectable()
 export class TasksService {
@@ -37,15 +47,39 @@ export class TasksService {
     return toTaskResponseDto(task);
   }
 
-  async findAll(projectId: string, userId: string): Promise<TaskResponseDto[]> {
+  async findAll(
+    projectId: string,
+    userId: string,
+    query: TaskQueryDto,
+  ): Promise<TaskListResponseDto> {
     await this.requireProjectMember(projectId, userId);
 
-    const tasks = await this.prisma.task.findMany({
-      where: { projectId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
 
-    return tasks.map(toTaskResponseDto);
+    const where: Prisma.TaskWhereInput = {
+      projectId,
+      ...(query.status !== undefined && { status: query.status }),
+      ...(query.priority !== undefined && { priority: query.priority }),
+      ...(query.assigneeId !== undefined && { assigneeId: query.assigneeId }),
+    };
+
+    // Filtering happens in the WHERE clause (never in application code), and
+    // findMany + count are batched into one round trip via $transaction.
+    const [tasks, total] = await this.prisma.$transaction([
+      this.prisma.task.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.task.count({ where }),
+    ]);
+
+    return {
+      data: tasks.map(toTaskResponseDto),
+      meta: { page, limit, total, totalPages: total > 0 ? Math.ceil(total / limit) : 0 },
+    };
   }
 
   async findOne(projectId: string, taskId: string, userId: string): Promise<TaskResponseDto> {
@@ -56,8 +90,11 @@ export class TasksService {
 
   /**
    * Fetches the current row before applying changes (rather than a raw
-   * `...dto` spread) so a future TaskHistory stage can diff old vs. new
-   * field values right here to record the transition.
+   * `...dto` spread) so the changed tracked fields can be diffed against
+   * the new values and recorded as TaskHistory entries. The task update and
+   * its history entries happen in one $transaction — if history creation
+   * fails, the task update rolls back with it, so there's never a task
+   * mutation left without its corresponding history trail.
    */
   async update(
     projectId: string,
@@ -66,22 +103,38 @@ export class TasksService {
     dto: UpdateTaskDto,
   ): Promise<TaskResponseDto> {
     const workspaceId = await this.requireProjectMember(projectId, userId);
-    await this.findInProjectOrThrow(projectId, taskId);
+    const existing = await this.findInProjectOrThrow(projectId, taskId);
 
     if (dto.assigneeId !== undefined) {
       await this.requireAssigneeInWorkspace(workspaceId, dto.assigneeId);
     }
 
-    const task = await this.prisma.task.update({
-      where: { id: taskId },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title }),
-        ...(dto.description !== undefined && { description: dto.description }),
-        ...(dto.status !== undefined && { status: dto.status }),
-        ...(dto.priority !== undefined && { priority: dto.priority }),
-        ...(dto.assigneeId !== undefined && { assigneeId: dto.assigneeId }),
-        ...(dto.dueDate !== undefined && { dueDate: new Date(dto.dueDate) }),
-      },
+    const data = {
+      ...(dto.title !== undefined && { title: dto.title }),
+      ...(dto.description !== undefined && { description: dto.description }),
+      ...(dto.status !== undefined && { status: dto.status }),
+      ...(dto.priority !== undefined && { priority: dto.priority }),
+      ...(dto.assigneeId !== undefined && { assigneeId: dto.assigneeId }),
+      ...(dto.dueDate !== undefined && { dueDate: new Date(dto.dueDate) }),
+    };
+    const changes = this.computeHistoryChanges(existing, dto);
+
+    const task = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.task.update({ where: { id: taskId }, data });
+
+      if (changes.length > 0) {
+        await tx.taskHistory.createMany({
+          data: changes.map((change) => ({
+            taskId,
+            userId,
+            field: change.field,
+            oldValue: change.oldValue,
+            newValue: change.newValue,
+          })),
+        });
+      }
+
+      return updated;
     });
 
     return toTaskResponseDto(task);
@@ -139,5 +192,40 @@ export class TasksService {
     if (!membership) {
       throw new BadRequestException('Assignee must be a member of this workspace');
     }
+  }
+
+  /**
+   * Only the fields explicitly present in the DTO are considered, and only
+   * when the new value actually differs from the current one — an update
+   * that re-sends the same status must not create a history entry.
+   * Description isn't tracked; it's out of scope for this stage.
+   */
+  private computeHistoryChanges(existing: Task, dto: UpdateTaskDto): TaskHistoryChange[] {
+    const changes: TaskHistoryChange[] = [];
+
+    const track = (field: TrackedTaskField, oldValue: string | null, newValue: string | null) => {
+      if (oldValue !== newValue) {
+        changes.push({ field, oldValue, newValue });
+      }
+    };
+
+    if (dto.title !== undefined) {
+      track('title', existing.title, dto.title);
+    }
+    if (dto.status !== undefined) {
+      track('status', existing.status, dto.status);
+    }
+    if (dto.priority !== undefined) {
+      track('priority', existing.priority, dto.priority);
+    }
+    if (dto.assigneeId !== undefined) {
+      track('assigneeId', existing.assigneeId, dto.assigneeId);
+    }
+    if (dto.dueDate !== undefined) {
+      const oldDueDate = existing.dueDate ? existing.dueDate.toISOString() : null;
+      track('dueDate', oldDueDate, new Date(dto.dueDate).toISOString());
+    }
+
+    return changes;
   }
 }

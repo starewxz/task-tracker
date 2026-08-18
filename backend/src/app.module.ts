@@ -10,6 +10,8 @@ import { UsersModule } from './users/users.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
 import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
+import { CommentsModule } from './comments/comments.module';
+import { TaskHistoryModule } from './task-history/task-history.module';
 import { HealthModule } from './health/health.module';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 
@@ -32,6 +34,8 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     WorkspacesModule,
     ProjectsModule,
     TasksModule,
+    CommentsModule,
+    TaskHistoryModule,
     HealthModule,
   ],
   providers: [

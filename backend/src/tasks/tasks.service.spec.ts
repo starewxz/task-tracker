@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { TaskStatus } from '@prisma/client';
+import { TaskPriority, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service';
 import { TasksService } from './tasks.service';
@@ -42,17 +42,36 @@ const task = {
   updatedAt: NOW,
 };
 
+function createTxMock() {
+  return {
+    task: { update: jest.fn() },
+    taskHistory: { createMany: jest.fn() },
+  };
+}
+
 function createPrismaMock() {
+  const tx = createTxMock();
   return {
     project: { findUnique: jest.fn() },
     task: {
       create: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      count: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
     },
+    taskHistory: { createMany: jest.fn() },
     workspaceMember: { findUnique: jest.fn() },
+    // Array form (findAll: [findMany, count]) resolves both promises;
+    // callback form (update) invokes the callback with the `tx` mock.
+    $transaction: jest.fn(async (arg: unknown) => {
+      if (Array.isArray(arg)) {
+        return Promise.all(arg);
+      }
+      return (arg as (tx: ReturnType<typeof createTxMock>) => unknown)(tx);
+    }),
+    __tx: tx,
   };
 }
 
@@ -167,23 +186,90 @@ describe('TasksService', () => {
     it('rejects a non-member with the 403/404 raised along the access chain', async () => {
       prisma.project.findUnique.mockResolvedValue(null);
 
-      await expect(service.findAll('missing-project', 'stranger')).rejects.toBeInstanceOf(
+      await expect(service.findAll('missing-project', 'stranger', {})).rejects.toBeInstanceOf(
         NotFoundException,
       );
       expect(prisma.task.findMany).not.toHaveBeenCalled();
     });
 
-    it('lets a MEMBER list tasks filtered by projectId', async () => {
+    it('lets a MEMBER list tasks filtered by projectId, with default pagination', async () => {
       prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
       access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
       prisma.task.findMany.mockResolvedValue([task]);
+      prisma.task.count.mockResolvedValue(1);
 
-      const result = await service.findAll(project.id, 'member-1');
+      const result = await service.findAll(project.id, 'member-1', {});
+
+      expect(prisma.task.findMany).toHaveBeenCalledWith({
+        where: { projectId: project.id },
+        orderBy: { createdAt: 'desc' },
+        skip: 0,
+        take: 20,
+      });
+      expect(prisma.task.count).toHaveBeenCalledWith({ where: { projectId: project.id } });
+      expect(result).toEqual({
+        data: [expect.objectContaining({ id: task.id })],
+        meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+      });
+    });
+
+    it('applies status/priority/assigneeId filters at the database level (never in JS)', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findMany.mockResolvedValue([]);
+      prisma.task.count.mockResolvedValue(0);
+
+      await service.findAll(project.id, 'member-1', {
+        status: TaskStatus.IN_PROGRESS,
+        priority: TaskPriority.HIGH,
+        assigneeId: 'user-2',
+      });
 
       expect(prisma.task.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { projectId: project.id } }),
+        expect.objectContaining({
+          where: {
+            projectId: project.id,
+            status: TaskStatus.IN_PROGRESS,
+            priority: TaskPriority.HIGH,
+            assigneeId: 'user-2',
+          },
+        }),
       );
-      expect(result).toEqual([expect.objectContaining({ id: task.id })]);
+      expect(prisma.task.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            projectId: project.id,
+            status: TaskStatus.IN_PROGRESS,
+            priority: TaskPriority.HIGH,
+            assigneeId: 'user-2',
+          },
+        }),
+      );
+    });
+
+    it('applies custom page/limit as skip/take and computes totalPages correctly', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findMany.mockResolvedValue([]);
+      prisma.task.count.mockResolvedValue(45);
+
+      const result = await service.findAll(project.id, 'member-1', { page: 2, limit: 10 });
+
+      expect(prisma.task.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 10, take: 10 }),
+      );
+      expect(result.meta).toEqual({ page: 2, limit: 10, total: 45, totalPages: 5 });
+    });
+
+    it('reports zero totalPages for an empty result set', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findMany.mockResolvedValue([]);
+      prisma.task.count.mockResolvedValue(0);
+
+      const result = await service.findAll(project.id, 'member-1', {});
+
+      expect(result.meta.totalPages).toBe(0);
     });
   });
 
@@ -223,31 +309,111 @@ describe('TasksService', () => {
   });
 
   describe('update', () => {
-    it('lets a MEMBER update task fields', async () => {
+    it('lets a MEMBER update task fields inside a single transaction', async () => {
       prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
       access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
       prisma.task.findFirst.mockResolvedValue(task);
-      prisma.task.update.mockResolvedValue({ ...task, status: 'IN_PROGRESS' });
+      prisma.__tx.task.update.mockResolvedValue({ ...task, status: 'IN_PROGRESS' });
 
       const result = await service.update(project.id, task.id, 'member-1', {
         status: TaskStatus.IN_PROGRESS,
       });
 
-      expect(prisma.task.update).toHaveBeenCalledWith({
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.__tx.task.update).toHaveBeenCalledWith({
         where: { id: task.id },
         data: { status: 'IN_PROGRESS' },
       });
       expect(result.status).toBe('IN_PROGRESS');
     });
 
-    it('rejects a non-member with 403 and never updates the row', async () => {
+    it('records a history entry for a changed field, attributed to the authenticated user', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue({ ...task, status: 'IN_PROGRESS' });
+
+      await service.update(project.id, task.id, 'member-1', { status: TaskStatus.IN_PROGRESS });
+
+      expect(prisma.__tx.taskHistory.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            taskId: task.id,
+            userId: 'member-1',
+            field: 'status',
+            oldValue: 'TODO',
+            newValue: 'IN_PROGRESS',
+          },
+        ],
+      });
+    });
+
+    it('creates one history entry per changed field when several fields change at once', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue({
+        ...task,
+        status: 'IN_PROGRESS',
+        priority: 'HIGH',
+      });
+
+      await service.update(project.id, task.id, 'member-1', {
+        status: TaskStatus.IN_PROGRESS,
+        priority: TaskPriority.HIGH,
+      });
+
+      expect(prisma.__tx.taskHistory.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            taskId: task.id,
+            userId: 'member-1',
+            field: 'status',
+            oldValue: 'TODO',
+            newValue: 'IN_PROGRESS',
+          },
+          {
+            taskId: task.id,
+            userId: 'member-1',
+            field: 'priority',
+            oldValue: 'MEDIUM',
+            newValue: 'HIGH',
+          },
+        ],
+      });
+    });
+
+    it('does not create a history entry when the resent value matches the current one', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue(task);
+
+      await service.update(project.id, task.id, 'member-1', { status: TaskStatus.TODO });
+
+      expect(prisma.__tx.taskHistory.createMany).not.toHaveBeenCalled();
+    });
+
+    it('rolls back the whole update if history creation fails inside the transaction', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue({ ...task, status: 'IN_PROGRESS' });
+      prisma.__tx.taskHistory.createMany.mockRejectedValue(new Error('db constraint violation'));
+
+      await expect(
+        service.update(project.id, task.id, 'member-1', { status: TaskStatus.IN_PROGRESS }),
+      ).rejects.toThrow('db constraint violation');
+    });
+
+    it('rejects a non-member with 403 and never opens a transaction', async () => {
       prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
       access.requireMember.mockRejectedValue(new ForbiddenException());
 
       await expect(
         service.update(project.id, task.id, 'stranger', { title: 'Hijacked' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(prisma.task.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('returns 404 when the task does not belong to this project', async () => {
@@ -258,7 +424,7 @@ describe('TasksService', () => {
       await expect(
         service.update(project.id, 'missing-task', 'member-1', { title: 'New title' }),
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.task.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('rejects reassigning to a user outside the workspace', async () => {
@@ -270,7 +436,7 @@ describe('TasksService', () => {
       await expect(
         service.update(project.id, task.id, 'member-1', { assigneeId: 'outsider-user' }),
       ).rejects.toBeInstanceOf(BadRequestException);
-      expect(prisma.task.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 

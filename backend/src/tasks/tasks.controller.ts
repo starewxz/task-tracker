@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -17,6 +18,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
+import { TaskListResponseDto } from './dto/task-list-response.dto';
+import { TaskQueryDto } from './dto/task-query.dto';
 import { TasksService } from './tasks.service';
 
 @ApiTags('tasks')
@@ -45,15 +48,20 @@ export class TasksController {
   }
 
   @Get()
-  @ApiOperation({ summary: "List a project's tasks" })
-  @ApiResponse({ status: 200, type: [TaskResponseDto] })
+  @ApiOperation({
+    summary: "List a project's tasks",
+    description: 'Supports optional status/priority/assigneeId filters and page/limit pagination.',
+  })
+  @ApiResponse({ status: 200, type: TaskListResponseDto })
+  @ApiResponse({ status: 400, description: 'Invalid filter or pagination query parameter' })
   @ApiResponse({ status: 403, description: 'Caller is not a member of this project’s workspace' })
   @ApiResponse({ status: 404, description: 'Project not found' })
   findAll(
     @CurrentUser() user: AuthenticatedUser,
     @Param('projectId') projectId: string,
-  ): Promise<TaskResponseDto[]> {
-    return this.tasksService.findAll(projectId, user.id);
+    @Query() query: TaskQueryDto,
+  ): Promise<TaskListResponseDto> {
+    return this.tasksService.findAll(projectId, user.id, query);
   }
 
   @Get(':taskId')
