@@ -23,10 +23,20 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const message =
       exception instanceof HttpException ? exception.getResponse() : 'Internal server error';
 
-    this.logger.error(
-      `${request.method} ${request.url} -> ${status}`,
-      exception instanceof Error ? exception.stack : undefined,
-    );
+    // 4xx is the client sending something the API correctly rejected —
+    // an unauthenticated session-check on page load, a bad password, a
+    // validation error. That's normal traffic, not a server problem, so it
+    // doesn't get error-level severity or a stack trace; only genuine 5xx
+    // failures do. Logging every 401 as ERROR buried real errors in noise
+    // and made routine auth checks look like crashes.
+    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+      this.logger.error(
+        `${request.method} ${request.url} -> ${status}`,
+        exception instanceof Error ? exception.stack : undefined,
+      );
+    } else if (status >= HttpStatus.BAD_REQUEST) {
+      this.logger.warn(`${request.method} ${request.url} -> ${status}`);
+    }
 
     response.status(status).json({
       statusCode: status,

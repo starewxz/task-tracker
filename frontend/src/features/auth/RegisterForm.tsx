@@ -50,7 +50,7 @@ export function RegisterForm() {
           {serverError}
         </p>
       )}
-      <Button type="submit" disabled={isSubmitting}>
+      <Button type="submit" disabled={isSubmitting} style={{ width: '100%', marginTop: 8 }}>
         {isSubmitting ? 'Creating account…' : 'Create account'}
       </Button>
     </form>

@@ -27,14 +27,34 @@ interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean
 }
 
-// Single-flight lock: if several requests 401 at once, they all await the
-// same in-flight refresh call instead of each triggering their own.
+// Single-flight lock for POST /auth/refresh, shared by *every* trigger in
+// the app: AuthProvider's startup session-restore, and the 401 interceptor
+// below. This is the only function anywhere that's allowed to call
+// /auth/refresh — funneling every caller through one module-level promise
+// is what makes "only one request in flight at a time" actually true,
+// rather than true-by-coincidence of two separately-written call sites
+// happening not to overlap. Concurrent callers (however they got here —
+// AuthProvider mounting, three API calls 401ing at once, ...) all await
+// this same promise; only the first one reaches the network, and its
+// result — success or failure — is what every caller sees.
+//
+// Uses the raw `axios` (not the `api` instance) so a 401 on this call can
+// never re-enter `api`'s own response interceptor and loop.
 let refreshPromise: Promise<string> | null = null
 
-function refreshAccessToken(): Promise<string> {
+export function refreshAccessToken(): Promise<string> {
   refreshPromise ??= axios
     .post<{ accessToken: string }>(`${API_URL}/auth/refresh`, undefined, { withCredentials: true })
-    .then((res) => res.data.accessToken)
+    .then((res) => {
+      const { accessToken } = res.data
+      accessTokenStore.set(accessToken)
+      return accessToken
+    })
+    .catch((error: unknown) => {
+      accessTokenStore.set(null)
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+      throw error
+    })
     .finally(() => {
       refreshPromise = null
     })
@@ -51,12 +71,9 @@ api.interceptors.response.use(
       originalRequest._retry = true
       try {
         const accessToken = await refreshAccessToken()
-        accessTokenStore.set(accessToken)
         originalRequest.headers.Authorization = `Bearer ${accessToken}`
         return api(originalRequest)
       } catch (refreshError) {
-        accessTokenStore.set(null)
-        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
         return Promise.reject(refreshError)
       }
     }

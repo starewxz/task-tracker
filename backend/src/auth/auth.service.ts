@@ -83,24 +83,35 @@ export class AuthService {
       throw new UnauthorizedException(GENERIC_REFRESH_ERROR);
     }
 
-    if (stored.revokedAt) {
-      // Reuse of an already-rotated-away token: treat as a stolen-token
-      // signal and kill every session for this user, not just this one.
+    if (stored.expiresAt < new Date()) {
+      throw new UnauthorizedException(GENERIC_REFRESH_ERROR);
+    }
+
+    // Atomic claim: the WHERE clause re-checks revokedAt at the moment
+    // Postgres acquires the row lock for this UPDATE, so if two requests
+    // race on the same token, only one can ever match and flip it — the
+    // other's `count` comes back 0. A plain findUnique-then-update (the
+    // previous approach) reads and writes as two separate steps, so two
+    // concurrent requests can both read revokedAt: null before either
+    // writes, and both incorrectly proceed as if they'd won. That's exactly
+    // what happens when the frontend fires two /auth/refresh calls back to
+    // back (e.g. React StrictMode's dev-only double-mount): the loser must
+    // deterministically fail here, not race for it.
+    const claim = await this.prisma.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
+    if (claim.count === 0) {
+      // Someone else already consumed this token first. Could be a genuine
+      // reuse/replay — treat it as a stolen-token signal and kill every
+      // session for this user, not just this one.
       await this.prisma.refreshToken.updateMany({
         where: { userId: stored.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
       throw new UnauthorizedException(GENERIC_REFRESH_ERROR);
     }
-
-    if (stored.expiresAt < new Date()) {
-      throw new UnauthorizedException(GENERIC_REFRESH_ERROR);
-    }
-
-    await this.prisma.refreshToken.update({
-      where: { id: stored.id },
-      data: { revokedAt: new Date() },
-    });
 
     return this.issueTokenPair(stored.userId);
   }

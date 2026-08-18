@@ -49,7 +49,7 @@ export function LoginForm() {
           {serverError}
         </p>
       )}
-      <Button type="submit" disabled={isSubmitting}>
+      <Button type="submit" disabled={isSubmitting} style={{ width: '100%', marginTop: 8 }}>
         {isSubmitting ? 'Logging in…' : 'Log in'}
       </Button>
     </form>

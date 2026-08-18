@@ -168,21 +168,42 @@ describe('AuthService', () => {
       revokedAt: null as Date | null,
     };
 
-    it('rotates the token: revokes the old row and issues a new pair', async () => {
+    it('rotates the token via an atomic claim: revokes the old row and issues a new pair', async () => {
       jwtService.verifyAsync.mockResolvedValue({ sub: baseUser.id });
       prisma.refreshToken.findUnique.mockResolvedValue({ ...storedToken });
-      prisma.refreshToken.update.mockResolvedValue({});
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
       prisma.refreshToken.create.mockResolvedValue({});
 
       const result = await authService.refresh('some.refresh.jwt');
 
-      expect(prisma.refreshToken.update).toHaveBeenCalledWith({
-        where: { id: 'rt-1' },
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: 'rt-1', revokedAt: null },
         data: { revokedAt: expect.any(Date) as unknown as Date },
       });
       expect(prisma.refreshToken.create).toHaveBeenCalled();
       expect(result.accessToken).toBe('signed-token');
       expect(result.refreshToken).toBe('signed-token');
+    });
+
+    it('rejects when a concurrent request already claimed this token (count: 0), and revokes every session for that user', async () => {
+      // Simulates the race: findUnique still sees revokedAt: null (read
+      // before the other request's write lands), but the atomic claim's
+      // WHERE clause is re-checked at UPDATE time and correctly loses.
+      jwtService.verifyAsync.mockResolvedValue({ sub: baseUser.id });
+      prisma.refreshToken.findUnique.mockResolvedValue({ ...storedToken, revokedAt: null });
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(authService.refresh('raced.jwt')).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: 'rt-1', revokedAt: null },
+        data: { revokedAt: expect.any(Date) as unknown as Date },
+      });
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: baseUser.id, revokedAt: null },
+        data: { revokedAt: expect.any(Date) as unknown as Date },
+      });
+      expect(prisma.refreshToken.create).not.toHaveBeenCalled();
     });
 
     it('rejects an expired refresh token (invalid JWT signature/expiry)', async () => {
@@ -194,9 +215,12 @@ describe('AuthService', () => {
       expect(prisma.refreshToken.findUnique).not.toHaveBeenCalled();
     });
 
-    it('rejects an already-revoked token and revokes every session for that user', async () => {
+    it('rejects an already-revoked token (claim count: 0) and revokes every session for that user', async () => {
       jwtService.verifyAsync.mockResolvedValue({ sub: baseUser.id });
       prisma.refreshToken.findUnique.mockResolvedValue({ ...storedToken, revokedAt: NOW });
+      // The atomic claim's WHERE (id, revokedAt: null) can't match an
+      // already-revoked row, so it correctly reports 0 rows affected.
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(authService.refresh('reused.jwt')).rejects.toBeInstanceOf(UnauthorizedException);
       expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -215,7 +239,7 @@ describe('AuthService', () => {
       await expect(authService.refresh('expired-row.jwt')).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
-      expect(prisma.refreshToken.update).not.toHaveBeenCalled();
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects a token with no matching stored row', async () => {
