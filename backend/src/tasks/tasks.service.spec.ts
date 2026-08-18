@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { Test, TestingModule } from '@nestjs/testing';
 import { TaskPriority, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service';
 import { TasksService } from './tasks.service';
 
@@ -82,20 +83,27 @@ function createAccessMock() {
   };
 }
 
+function createRealtimeMock() {
+  return { emitTaskUpdated: jest.fn() };
+}
+
 describe('TasksService', () => {
   let service: TasksService;
   let prisma: ReturnType<typeof createPrismaMock>;
   let access: ReturnType<typeof createAccessMock>;
+  let realtime: ReturnType<typeof createRealtimeMock>;
 
   beforeEach(async () => {
     prisma = createPrismaMock();
     access = createAccessMock();
+    realtime = createRealtimeMock();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TasksService,
         { provide: PrismaService, useValue: prisma },
         { provide: WorkspaceAccessService, useValue: access },
+        { provide: RealtimeGateway, useValue: realtime },
       ],
     }).compile();
 
@@ -404,6 +412,86 @@ describe('TasksService', () => {
       await expect(
         service.update(project.id, task.id, 'member-1', { status: TaskStatus.IN_PROGRESS }),
       ).rejects.toThrow('db constraint violation');
+      expect(realtime.emitTaskUpdated).not.toHaveBeenCalled();
+    });
+
+    it('emits task.updated to the project room when status changes, after the transaction commits', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue({ ...task, status: 'IN_PROGRESS' });
+
+      await service.update(project.id, task.id, 'member-1', { status: TaskStatus.IN_PROGRESS });
+
+      expect(realtime.emitTaskUpdated).toHaveBeenCalledWith({
+        taskId: task.id,
+        projectId: project.id,
+        changes: { status: 'IN_PROGRESS' },
+        updatedBy: 'member-1',
+      });
+    });
+
+    it('emits task.updated when the assignee changes', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.workspaceMember.findUnique.mockResolvedValue({ id: 'membership-2' });
+      prisma.__tx.task.update.mockResolvedValue({ ...task, assigneeId: 'member-2-user' });
+
+      await service.update(project.id, task.id, 'member-1', { assigneeId: 'member-2-user' });
+
+      expect(realtime.emitTaskUpdated).toHaveBeenCalledWith({
+        taskId: task.id,
+        projectId: project.id,
+        changes: { assigneeId: 'member-2-user' },
+        updatedBy: 'member-1',
+      });
+    });
+
+    it('includes both fields when status and assignee change together', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.workspaceMember.findUnique.mockResolvedValue({ id: 'membership-2' });
+      prisma.__tx.task.update.mockResolvedValue({
+        ...task,
+        status: 'DONE',
+        assigneeId: 'member-2-user',
+      });
+
+      await service.update(project.id, task.id, 'member-1', {
+        status: TaskStatus.DONE,
+        assigneeId: 'member-2-user',
+      });
+
+      expect(realtime.emitTaskUpdated).toHaveBeenCalledWith({
+        taskId: task.id,
+        projectId: project.id,
+        changes: { status: 'DONE', assigneeId: 'member-2-user' },
+        updatedBy: 'member-1',
+      });
+    });
+
+    it('does not emit when only non-realtime fields (e.g. title) change', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue({ ...task, title: 'New title' });
+
+      await service.update(project.id, task.id, 'member-1', { title: 'New title' });
+
+      expect(realtime.emitTaskUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the resent status matches the current one', async () => {
+      prisma.project.findUnique.mockResolvedValue({ workspaceId: workspace.id });
+      access.requireMember.mockResolvedValue({ workspace, membership: { role: 'MEMBER' } });
+      prisma.task.findFirst.mockResolvedValue(task);
+      prisma.__tx.task.update.mockResolvedValue(task);
+
+      await service.update(project.id, task.id, 'member-1', { status: TaskStatus.TODO });
+
+      expect(realtime.emitTaskUpdated).not.toHaveBeenCalled();
     });
 
     it('rejects a non-member with 403 and never opens a transaction', async () => {

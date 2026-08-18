@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, Task } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway, TaskUpdatedEvent } from '../realtime/realtime.gateway';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
@@ -22,6 +23,7 @@ export class TasksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: WorkspaceAccessService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   async create(projectId: string, userId: string, dto: CreateTaskDto): Promise<TaskResponseDto> {
@@ -137,6 +139,12 @@ export class TasksService {
       return updated;
     });
 
+    // Fired only after the transaction commits, and only for the fields the
+    // realtime feature cares about (status/assignee) — never inside the
+    // transaction, since a broadcast is a side effect, not a DB write, and
+    // must not influence whether the update is rolled back.
+    this.emitRealtimeUpdateIfRelevant(projectId, task, userId, changes);
+
     return toTaskResponseDto(task);
   }
 
@@ -227,5 +235,40 @@ export class TasksService {
     }
 
     return changes;
+  }
+
+  /**
+   * Realtime updates are only required for status/assignee changes (per the
+   * spec) — a title or dueDate edit doesn't broadcast. Uses the already-
+   * computed `changes` list rather than re-diffing, and reads the final
+   * persisted values off `task` so the payload always reflects what was
+   * actually committed.
+   */
+  private emitRealtimeUpdateIfRelevant(
+    projectId: string,
+    task: Task,
+    userId: string,
+    changes: TaskHistoryChange[],
+  ): void {
+    const relevantFields = new Set(changes.map((change) => change.field));
+    const payloadChanges: TaskUpdatedEvent['changes'] = {};
+
+    if (relevantFields.has('status')) {
+      payloadChanges.status = task.status;
+    }
+    if (relevantFields.has('assigneeId')) {
+      payloadChanges.assigneeId = task.assigneeId;
+    }
+
+    if (Object.keys(payloadChanges).length === 0) {
+      return;
+    }
+
+    this.realtime.emitTaskUpdated({
+      taskId: task.id,
+      projectId,
+      changes: payloadChanges,
+      updatedBy: userId,
+    });
   }
 }

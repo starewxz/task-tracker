@@ -146,6 +146,54 @@ It documents `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`,
 schemas. No secrets or token hashes appear in the documented schemas or
 examples — only the bearer-auth scheme itself is declared.
 
+## Realtime (WebSocket) API
+
+A Socket.IO gateway (`backend/src/realtime/realtime.gateway.ts`) broadcasts
+task changes to connected clients. It handles connections, authentication,
+and room membership only — no business logic lives in the gateway; task
+mutations (and their authorization/history/transaction behavior) stay in
+`TasksService`, which calls `RealtimeGateway.emitTaskUpdated()` once its
+transaction has committed.
+
+**Connecting**: clients connect to the same origin/port as the HTTP API and
+authenticate with the same JWT access token used for REST calls — either as
+`{ auth: { token } }` in the Socket.IO handshake (preferred) or an
+`Authorization: Bearer <token>` header. A connection with a missing or
+invalid token is disconnected immediately; no unauthenticated socket is ever
+left connected.
+
+```js
+const socket = io('http://localhost:3000', { auth: { token: accessToken } });
+```
+
+**Rooms**: one room per project, named `project:<projectId>`. A client must
+explicitly join:
+
+```js
+socket.emit('project:join', { projectId });
+socket.once('project:joined', ({ projectId }) => { /* joined */ });
+socket.once('project:join:error', ({ message }) => { /* rejected */ });
+```
+
+The join is authorized the same way the REST API authorizes project access:
+the gateway resolves the project's `workspaceId` and calls the existing
+`WorkspaceAccessService.requireMember()` — a user who isn't a member of that
+workspace gets `project:join:error`, never a joined room. A nonexistent
+project id gets the same generic error as an existing-but-inaccessible one,
+so joining can't be used to probe which project ids exist.
+
+**Events emitted by the server**:
+
+| Event | When | Payload |
+|---|---|---|
+| `task.updated` | `PATCH /projects/:projectId/tasks/:taskId` changes `status` and/or `assigneeId` | `{ taskId, projectId, changes: { status?, assigneeId? }, updatedBy }` |
+
+Broadcast only to `project:<projectId>` — never globally. Only fired when
+`status`/`assigneeId` actually changed (re-sending the same value emits
+nothing), and only after the update's database transaction has committed, so
+a broadcast never fires for a change that got rolled back. `updatedBy` is a
+user id only — no name, email, or other user data is included in the event.
+
 ## Authentication architecture
 
 **Access tokens** are short-lived JWTs (`JWT_ACCESS_EXPIRES_IN`, default 15m),
