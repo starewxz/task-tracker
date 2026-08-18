@@ -4,6 +4,7 @@ import { GuestRoute } from '../features/auth/GuestRoute'
 import { ProtectedRoute } from '../features/auth/ProtectedRoute'
 import { DashboardPage } from '../pages/DashboardPage'
 import { LoginPage } from '../pages/LoginPage'
+import { ProjectBoardPage } from '../pages/ProjectBoardPage'
 import { RegisterPage } from '../pages/RegisterPage'
 
 export function AppRouter() {
@@ -37,6 +38,7 @@ export function AppRouter() {
         }
       >
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/workspaces/:workspaceId/projects/:projectId" element={<ProjectBoardPage />} />
       </Route>
     </Routes>
   )

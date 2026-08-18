@@ -2,11 +2,6 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { Button } from '../ui/Button'
 
-// Workspaces/Projects nav entries are placeholders — their pages land in a
-// later stage. Listed disabled so the shell's final layout doesn't shift
-// when they're wired up.
-const upcomingNavItems = ['Workspaces', 'Projects']
-
 export function AppLayout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
@@ -35,11 +30,6 @@ export function AppLayout() {
           >
             Dashboard
           </NavLink>
-          {upcomingNavItems.map((label) => (
-            <span key={label} className="app-shell__nav-link app-shell__nav-link--disabled">
-              {label}
-            </span>
-          ))}
         </nav>
         <main className="app-shell__main">
           <Outlet />

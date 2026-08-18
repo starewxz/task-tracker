@@ -24,3 +24,11 @@ export interface TaskFilters {
   page?: number
   limit?: number
 }
+
+/** Payload of the `task.updated` WebSocket event (see backend RealtimeGateway). */
+export interface TaskUpdatedEvent {
+  taskId: string
+  projectId: string
+  changes: Partial<{ status: TaskStatus; assigneeId: string | null }>
+  updatedBy: string
+}
