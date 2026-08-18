@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'crypto';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { normalizeEmail } from '../common/utils/email';
 import { PrismaService } from '../prisma/prisma.service';
 import { toUserResponseDto } from '../users/user.mapper';
 import { UserResponseDto } from '../users/dto/user-response.dto';
@@ -160,8 +161,4 @@ export class AuthService {
 
     return { accessToken, refreshToken };
   }
-}
-
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
 }

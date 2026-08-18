@@ -44,7 +44,10 @@ model User {
   taskHistoryEntries TaskHistory[]
   refreshTokens      RefreshToken[]
 
-  @@index([email])
+  // No separate @@index([email]) here: `@unique` above already creates a
+  // unique btree index on email, which serves every lookup a plain index
+  // would (equality lookups, findByEmail); a second non-unique index on the
+  // same single column would just be a redundant duplicate.
   @@map("users")
 }
 
